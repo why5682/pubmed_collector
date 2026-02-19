@@ -1,5 +1,5 @@
 {
-    "name": "PubMed Auto Ingest V5.10 (External Control)",
+    "name": "PubMed Auto Ingest V5.30 (Cost-Optimized)",
     "nodes": [
         {
             "parameters": {
@@ -37,7 +37,7 @@
                         },
                         {
                             "name": "retmax",
-                            "value": "5"
+                            "value": "10"
                         }
                     ]
                 },
@@ -95,6 +95,61 @@
         },
         {
             "parameters": {
+                "operation": "executeQuery",
+                "query": "=SELECT count(*) as count FROM papers WHERE uid = '{{ $json.pmid }}' OR url_doi = '{{ $json.url }}';",
+                "options": {
+                    "alwaysOutputData": true
+                }
+            },
+            "id": "node-dup-check-v5",
+            "name": "Check DB Presence",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                1050,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "count-is-zero",
+                            "leftValue": "={{ parseInt($json.count) }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "equals"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "node-is-new-v5",
+            "name": "Is New?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+                1250,
+                300
+            ]
+        },
+        {
+            "parameters": {
                 "method": "POST",
                 "url": "https://ollama.com/api/chat",
                 "authentication": "predefinedCredentialType",
@@ -102,7 +157,7 @@
                 "sendHeaders": true,
                 "sendBody": true,
                 "specifyBody": "json",
-                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: Extract FACTS. Return ONLY JSON: {\\\"study_design\\\":\\\"...\\\", \\\"data_source\\\":\\\"...\\\", \\\"dataset_details\\\":\\\"...\\\", \\\"statistical_model\\\":\\\"...\\\", \\\"time_window\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $json.content }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}) }}",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: Extract FACTS. Return ONLY JSON: {\\\"study_design\\\":\\\"...\\\", \\\"data_source\\\":\\\"...\\\", \\\"dataset_details\\\":\\\"...\\\", \\\"statistical_model\\\":\\\"...\\\", \\\"time_window\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $('Process One by One').first().json.content }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}) }}",
                 "options": {
                     "timeout": 600000
                 }
@@ -112,8 +167,8 @@
             "type": "n8n-nodes-base.httpRequest",
             "typeVersion": 4.1,
             "position": [
-                1100,
-                300
+                1450,
+                200
             ],
             "credentials": {
                 "httpHeaderAuth": {
@@ -142,8 +197,8 @@
             "type": "n8n-nodes-base.httpRequest",
             "typeVersion": 4.1,
             "position": [
-                1300,
-                300
+                1650,
+                200
             ],
             "credentials": {
                 "httpHeaderAuth": {
@@ -172,8 +227,8 @@
             "type": "n8n-nodes-base.httpRequest",
             "typeVersion": 4.1,
             "position": [
-                1500,
-                300
+                1850,
+                200
             ],
             "credentials": {
                 "httpHeaderAuth": {
@@ -192,8 +247,8 @@
             "type": "n8n-nodes-base.code",
             "typeVersion": 2,
             "position": [
-                1750,
-                300
+                2100,
+                200
             ]
         },
         {
@@ -215,8 +270,8 @@
             "type": "n8n-nodes-base.httpRequest",
             "typeVersion": 4.1,
             "position": [
-                2000,
-                300
+                2350,
+                200
             ],
             "credentials": {
                 "httpHeaderAuth": {
@@ -235,8 +290,8 @@
             "type": "n8n-nodes-base.code",
             "typeVersion": 2,
             "position": [
-                2250,
-                300
+                2600,
+                200
             ]
         },
         {
@@ -268,8 +323,8 @@
             "type": "n8n-nodes-base.postgres",
             "typeVersion": 2.3,
             "position": [
-                2500,
-                300
+                2850,
+                200
             ],
             "credentials": {
                 "postgres": {
@@ -280,14 +335,14 @@
         },
         {
             "parameters": {
-                "jsCode": "return { json: { status: \"processing\", pmid: $('Process One by One').first().json.pmid } };"
+                "jsCode": "const isNew = $('Is New?').first().json.count === 0;\nconst pmid = $('Process One by One').first().json.pmid;\nreturn { json: { \n  status: isNew ? \"processed\" : \"skipped\", \n  pmid: pmid \n} };"
             },
             "id": "node-loop-next",
             "name": "Loop Feedback",
             "type": "n8n-nodes-base.code",
             "typeVersion": 2,
             "position": [
-                2750,
+                3100,
                 300
             ]
         }
@@ -337,7 +392,33 @@
             "main": [
                 [
                     {
+                        "node": "Check DB Presence",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check DB Presence": {
+            "main": [
+                [
+                    {
+                        "node": "Is New?",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is New?": {
+            "main": [
+                [
+                    {
                         "node": "Fact Extractor",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Loop Feedback",
                         "index": 0
                     }
                 ]
