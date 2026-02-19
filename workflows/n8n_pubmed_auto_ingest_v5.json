@@ -1,0 +1,427 @@
+{
+    "name": "PubMed Auto Ingest V5.10 (External Control)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "pubmed-auto-search",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "node-webhook-v5",
+            "name": "Webhook Trigger",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                0,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi",
+                "sendQueryParameters": true,
+                "queryParameters": {
+                    "parameters": [
+                        {
+                            "name": "db",
+                            "value": "pubmed"
+                        },
+                        {
+                            "name": "term",
+                            "value": "={{ ($json.body && $json.body.keyword) || $json.keyword || \"Target Trial Emulation\" }}"
+                        },
+                        {
+                            "name": "retmode",
+                            "value": "json"
+                        },
+                        {
+                            "name": "retmax",
+                            "value": "5"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "node-search",
+            "name": "PubMed Search",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                250,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "url": "=https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id={{ $json.esearchresult.idlist.join(',') }}&retmode=xml",
+                "options": {}
+            },
+            "id": "node-fetch",
+            "name": "PubMed Fetch (XML)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                450,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "const xmlData = $json.data || $json.body || $json; \nconst paperBlocks = xmlData.match(/<PubmedArticle>[\\s\\S]*?<\\/PubmedArticle>/g) || [];\nconst results = paperBlocks.map(block => {\n  const pmid = (block.match(/<PMID[^>]*>(.*?)<\\/PMID>/) || [])[1];\n  const title = (block.match(/<ArticleTitle>(.*?)<\\/ArticleTitle>/) || [])[1]?.replace(/<[^>]+>/g, \"\");\n  const abstractTexts = block.match(/<AbstractText[^>]*>([\\s\\S]*?)<\\/AbstractText>/g) || [];\n  const fullAbstract = abstractTexts.map(t => {\n    const label = (t.match(/Label=\\\"(.*?)\\\"/i) || [])[1];\n    const text = t.replace(/<[^>]+>/g, \"\").trim();\n    return label ? `${label}: ${text}` : text;\n  }).join(\"\\n\\n\");\n  const authorNodes = block.match(/<Author ValidYN=\\\"Y\\\">[\\s\\S]*?<\\/Author>/g) || [];\n  const authors = authorNodes.map(node => {\n    const last = (node.match(/<LastName>(.*?)<\\/LastName>/) || [])[1];\n    const fore = (node.match(/<ForeName>(.*?)<\\/ForeName>/) || [])[1];\n    return `${fore} ${last}`.trim();\n  });\n  const journal = (block.match(/<Title>(.*?)<\\/Title>/) || [])[1];\n  const year = (block.match(/<PubDate>\\s*<Year>(.*?)<\\/Year>/) || [])[1];\n  const month = (block.match(/<Month>(.*?)<\\/Month>/) || [])[1] || \"01\";\n  return {\n    json: {\n      pmid, uid: pmid, url: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`, title, content: fullAbstract, authors: authors.join(\", \"), journal, publication_date: `${year} ${month}`, source: \"PubMed API\"\n    }\n  };\n});\nreturn results;"
+            },
+            "id": "node-xml-parser",
+            "name": "XML Macro Parser",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                650,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "batchSize": 1,
+                "options": {}
+            },
+            "id": "node-batch",
+            "name": "Process One by One",
+            "type": "n8n-nodes-base.splitInBatches",
+            "typeVersion": 1,
+            "position": [
+                850,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: Extract FACTS. Return ONLY JSON: {\\\"study_design\\\":\\\"...\\\", \\\"data_source\\\":\\\"...\\\", \\\"dataset_details\\\":\\\"...\\\", \\\"statistical_model\\\":\\\"...\\\", \\\"time_window\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $json.content }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-fact-v5",
+            "name": "Fact Extractor",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1100,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: ANALYSIS. Return ONLY JSON: {\\\"pico_question\\\":\\\"...\\\", \\\"motivation\\\":\\\"...\\\", \\\"target_task\\\":\\\"...\\\", \\\"methodology_exposure\\\":\\\"...\\\", \\\"primary_result\\\":\\\"...\\\", \\\"subgroup_sensitivity\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $('Process One by One').first().json.content }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-analysis-v5",
+            "name": "Deep Analyst",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1300,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: CRITIQUE. Return ONLY JSON: {\\\"limitations\\\":\\\"...\\\", \\\"unmeasured_confounders\\\":\\\"...\\\", \\\"future_work\\\":\\\"...\\\", \\\"insight\\\":\\\"...\\\", \\\"tags\\\":[], \\\"raw_summary\\\":\\\"...\\\", \\\"relevance_score\\\": 5}\" },\n    { role: \"user\", content: $('Process One by One').first().json.content }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-critique-v5",
+            "name": "Critical Reviewer",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1500,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "jsCode": "function parseDate(dateStr) {\n  if (!dateStr) return null;\n  const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };\n  try {\n    const matchFull = dateStr.match(/(\\d{4})\\s+([a-zA-Z]{3})\\s+(\\d{1,2})/);\n    if (matchFull) { return `${matchFull[1]}-${months[matchFull[2].toLowerCase()] || '01'}-${matchFull[3].padStart(2, '0')}` }\n    const matchMonth = dateStr.match(/(\\d{4})\\s+([a-zA-Z]{3})/);\n    if (matchMonth) { return `${matchMonth[1]}-${months[matchMonth[2].toLowerCase()] || '01'}-01` }\n    const matchYear = dateStr.match(/(\\d{4})/);\n    if (matchYear) { return `${matchYear[1]}-01-01` }\n  } catch (e) { return null; }\n  return null;\n}\nfunction tryParse(content) {\n  if (!content) return {};\n  try { return JSON.parse(content); } catch (e) {\n    const match = content.match(/\\{[\\s\\S]*\\}/);\n    if (match) { try { return JSON.parse(match[0]); } catch (e2) { return {}; } }\n    return {};\n  }\n}\nconst factNode = $(\"Fact Extractor\").first().json;\nconst analysisNode = $(\"Deep Analyst\").first().json;\nconst critiqueNode = $(\"Critical Reviewer\").first().json;\nconst meta = $(\"Process One by One\").first().json;\nconst facts = tryParse(factNode.message?.content || factNode.error?.message);\nconst analysis = tryParse(analysisNode.message?.content || analysisNode.error?.message);\nconst critique = tryParse(critiqueNode.message?.content || critiqueNode.error?.message);\nconst authorList = String(meta.authors).split(/[;,]\\s*/).map(a => a.trim()).filter(a => a.length > 0);\nconst uniqueAuthors = [...new Set(authorList)];\nreturn {\n  json: {\n    uid: meta.uid, url_doi: meta.url, title: meta.title, authors: uniqueAuthors, journal: meta.journal, publication_date: parseDate(meta.publication_date), study_design: facts.study_design || \"\", data_source: facts.data_source || \"\", dataset_details: facts.dataset_details || \"\", statistical_model: facts.statistical_model || \"\", time_window: facts.time_window || \"\", pico_question: analysis.pico_question || \"\", motivation: analysis.motivation || \"\", target_task: analysis.target_task || \"\", methodology_exposure: analysis.methodology_exposure || \"\", primary_result: analysis.primary_result || \"\", subgroup_sensitivity: analysis.subgroup_sensitivity || \"\", limitations: critique.limitations || \"\", unmeasured_confounders: critique.unmeasured_confounders || \"\", future_work: critique.future_work || \"\", insight: critique.insight || \"\", quick_memo: \"\", tags: critique.tags || [], analysis: { facts, analysis, critique }, relevance_score: parseInt(critique.relevance_score) || 5, raw_summary: critique.raw_summary || \"\", updated_at: new Date().toISOString()\n  }\n};"
+            },
+            "id": "node-mapper-v5",
+            "name": "Final Aggregator",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1750,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://router.huggingface.co/hf-inference/models/BAAI/bge-base-en-v1.5",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  inputs: $json.title + \" \" + $json.raw_summary\n}) }}",
+                "options": {
+                    "timeout": 60000
+                }
+            },
+            "id": "node-embed-v5",
+            "name": "Generate Embedding (HF)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                2000,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "hf-api-token",
+                    "name": "Hugging Face Token"
+                }
+            },
+            "onError": "continueOnFail"
+        },
+        {
+            "parameters": {
+                "jsCode": "const originalData = $(\"Final Aggregator\").first().json;\nconst rawEmbedding = $(\"Generate Embedding (HF)\").all().map(item => {\n  return typeof item.json === 'number' ? item.json : (item.json.data || item.json);\n});\nconst flatEmbedding = rawEmbedding.flat();\nreturn {\n  json: {\n    ...originalData, embedding: flatEmbedding\n  }\n};"
+            },
+            "id": "node-merge-v5",
+            "name": "Data Re-Aggregator",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2250,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "upsert",
+                "schema": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "public"
+                },
+                "table": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "papers"
+                },
+                "uniqueColumn": [
+                    "url_doi"
+                ],
+                "columns": {
+                    "mappingMode": "autoMapInputData",
+                    "value": {},
+                    "matchingColumns": [
+                        "url_doi"
+                    ]
+                }
+            },
+            "id": "node-save-v5",
+            "name": "Save to DB",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                2500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "return { json: { status: \"processing\", pmid: $('Process One by One').first().json.pmid } };"
+            },
+            "id": "node-loop-next",
+            "name": "Loop Feedback",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2750,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "PubMed Search",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "PubMed Search": {
+            "main": [
+                [
+                    {
+                        "node": "PubMed Fetch (XML)",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "PubMed Fetch (XML)": {
+            "main": [
+                [
+                    {
+                        "node": "XML Macro Parser",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "XML Macro Parser": {
+            "main": [
+                [
+                    {
+                        "node": "Process One by One",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Process One by One": {
+            "main": [
+                [
+                    {
+                        "node": "Fact Extractor",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Fact Extractor": {
+            "main": [
+                [
+                    {
+                        "node": "Deep Analyst",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Deep Analyst": {
+            "main": [
+                [
+                    {
+                        "node": "Critical Reviewer",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Critical Reviewer": {
+            "main": [
+                [
+                    {
+                        "node": "Final Aggregator",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Final Aggregator": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Embedding (HF)",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Embedding (HF)": {
+            "main": [
+                [
+                    {
+                        "node": "Data Re-Aggregator",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Data Re-Aggregator": {
+            "main": [
+                [
+                    {
+                        "node": "Save to DB",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save to DB": {
+            "main": [
+                [
+                    {
+                        "node": "Loop Feedback",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Loop Feedback": {
+            "main": [
+                [
+                    {
+                        "node": "Process One by One",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

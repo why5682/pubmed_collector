@@ -1,0 +1,339 @@
+{
+    "name": "Paper Ingest V4 (Sequential)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "paper-ingest-v4",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "webhook",
+            "name": "Webhook (Sync)",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "dataType": "string",
+                "value1": "={{ $json.headers['x-webhook-secret'] }}",
+                "rules": {
+                    "rules": [
+                        {
+                            "value2": "my_super_secret_password_123"
+                        }
+                    ]
+                }
+            },
+            "id": "auth-check",
+            "name": "Check Secret",
+            "type": "n8n-nodes-base.switch",
+            "typeVersion": 1,
+            "position": [
+                300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "SELECT count(*) as count, max(uid) as uid, max(title) as title FROM papers WHERE url_doi = '{{ $json.body.url.replace(/'/g, \"''\") }}' AND title NOT LIKE '[FAILED]%';",
+                "options": {
+                    "alwaysOutputData": true
+                }
+            },
+            "id": "check-dup",
+            "name": "Check Duplicate (Smart)",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "count-is-zero",
+                            "leftValue": "={{ parseInt($json.count) }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "equals"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "is-new",
+            "name": "Is New?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+                700,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={\n  \"status\": \"skipped\",\n  \"reason\": \"Duplicate found\",\n  \"existing_uid\": \"{{ $json.uid }}\",\n  \"title\": \"{{ $json.title }}\"\n}",
+                "options": {}
+            },
+            "id": "response-skip",
+            "name": "Response Not New",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                900,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"gpt-oss:120b-cloud\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Role: Research Data Extractor.\\nTask: Extract factual metadata from the text.\\nJSON Schema: {\\\"study_design\\\":\\\"...\\\", \\\"data_source\\\":\\\"...\\\", \\\"time_window\\\":\\\"...\\\", \\\"dataset_details\\\":\\\"...\\\", \\\"statistical_model\\\":\\\"...\\\"}\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($('Webhook (Sync)').first().json.body.content) }} }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "fact-extractor",
+            "name": "Fact Extractor",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                900,
+                200
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"gpt-oss:120b-cloud\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Role: Senior Research Analyst.\\nTask: Summarize the core content logically.\\nJSON Schema: {\\\"pico_question\\\":\\\"...\\\", \\\"motivation\\\":\\\"...\\\", \\\"target_task\\\":\\\"...\\\", \\\"methodology_exposure\\\":\\\"...\\\", \\\"primary_result\\\":\\\"...\\\", \\\"analysis\\\":\\\"...\\\"}\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($('Webhook (Sync)').first().json.body.content) }} }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "deep-analyst",
+            "name": "Deep Analyst",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1100,
+                200
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"gpt-oss:120b-cloud\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Role: Critical Peer Reviewer.\\nTask: Critique and tag.\\nJSON Schema: {\\\"limitations\\\":\\\"...\\\", \\\"future_work\\\":\\\"...\\\", \\\"insight\\\":\\\"...\\\", \\\"tags\\\":[], \\\"raw_summary\\\":\\\"...\\\"}\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($('Webhook (Sync)').first().json.body.content) }} }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "critical-reviewer",
+            "name": "Critical Reviewer",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1300,
+                200
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "jsCode": "// FINAL SEQUENTIAL MERGE - V2 (Fixed JSONB Type Conflict)\nfunction parse(nodeName) {\n    try {\n        const item = $(nodeName).first();\n        if (!item || !item.json || !item.json.message) return {};\n        const content = item.json.message.content;\n        \n        // Try direct JSON parse\n        try { return JSON.parse(content); } catch (e) {}\n        \n        // Try markdown extraction\n        const match = content.match(/```json\\s*([\\s\\S]*?)\\s*```/i) || content.match(/```\\s*([\\s\\S]*?)\\s*```/);\n        if (match) return JSON.parse(match[1]);\n        \n        // Try brute force brackets\n        const first = content.indexOf('{'); const last = content.lastIndexOf('}');\n        if(first!==-1 && last>first) return JSON.parse(content.substring(first, last+1));\n        \n        return {};\n    } catch (e) {\n        return {};\n    }\n}\n\nconst facts = parse('Fact Extractor');\nconst analysisInput = parse('Deep Analyst');\nconst critique = parse('Critical Reviewer');\nconst meta = $('Webhook (Sync)').first().json.body;\n\n// Rename the AI's \"analysis\" field to avoid conflict with DB's \"analysis\" JSONB column\nconst analyticalSummary = analysisInput.analysis || \"\";\ndelete analysisInput.analysis;\n\n// Normalize Tags\nlet finalTags = critique.tags || [];\nif (typeof finalTags === 'string') finalTags = finalTags.split(',').map(s=>s.trim());\n\nreturn {\n  json: {\n    // 1. Basic Info\n    uid: meta.uid,\n    title: meta.title || facts.title || \"Untitled Paper\",\n    authors: meta.authors || facts.authors,\n    journal: meta.journal || facts.journal,\n    url_doi: meta.url || meta.doi || meta.url_doi,\n    \n    // 2. Spread AI outputs (text fields)\n    ...facts,\n    ...analysisInput, // analysis is removed, other fields spread\n    ...critique,\n    \n    // 3. Explicit Mapping for tricky fields\n    raw_summary: critique.raw_summary || \"\",\n    tags: finalTags,\n    \n    // 4. Use the JSONB 'analysis' column for the FULL structured data\n    analysis: {\n        facts,\n        deep_analysis: { ...analysisInput, summary: analyticalSummary },\n        critique\n    },\n    \n    updated_at: new Date().toISOString()\n  }\n};"
+            },
+            "id": "merge-results",
+            "name": "Final Aggregator",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1550,
+                200
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "upsert",
+                "schema": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "public"
+                },
+                "table": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "papers"
+                },
+                "uniqueColumn": [
+                    "url_doi"
+                ],
+                "columns": {
+                    "mappingMode": "autoMapInputData",
+                    "value": {},
+                    "matchingColumns": [
+                        "url_doi"
+                    ]
+                }
+            },
+            "id": "save-db",
+            "name": "Save to DB",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                1750,
+                200
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Webhook (Sync)": {
+            "main": [
+                [
+                    {
+                        "node": "Check Secret",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Secret": {
+            "main": [
+                [
+                    {
+                        "node": "Check Duplicate (Smart)",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Duplicate (Smart)": {
+            "main": [
+                [
+                    {
+                        "node": "Is New?",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is New?": {
+            "main": [
+                [
+                    {
+                        "node": "Fact Extractor",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Response Not New",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Fact Extractor": {
+            "main": [
+                [
+                    {
+                        "node": "Deep Analyst",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Deep Analyst": {
+            "main": [
+                [
+                    {
+                        "node": "Critical Reviewer",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Critical Reviewer": {
+            "main": [
+                [
+                    {
+                        "node": "Final Aggregator",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Final Aggregator": {
+            "main": [
+                [
+                    {
+                        "node": "Save to DB",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

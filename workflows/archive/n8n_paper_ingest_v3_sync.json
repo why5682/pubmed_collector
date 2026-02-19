@@ -1,0 +1,363 @@
+{
+    "name": "Paper Ingest V3 (Sync Debug)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "paper-ingest-v3",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "webhook",
+            "name": "Webhook (Sync)",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "dataType": "string",
+                "value1": "={{ $json.headers['x-webhook-secret'] }}",
+                "rules": {
+                    "rules": [
+                        {
+                            "value2": "my_super_secret_password_123"
+                        }
+                    ]
+                }
+            },
+            "id": "auth-check",
+            "name": "Check Secret",
+            "type": "n8n-nodes-base.switch",
+            "typeVersion": 1,
+            "position": [
+                300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "SELECT uid, title FROM papers WHERE url_doi = $1 LIMIT 1;",
+                "additionalFields": {
+                    "queryParams": "={{ $json.body.url }}"
+                },
+                "options": {
+                    "alwaysOutputData": true
+                }
+            },
+            "id": "check-dup",
+            "name": "Check Duplicate",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "is-empty",
+                            "leftValue": "={{ $json.uid }}",
+                            "rightValue": "",
+                            "operator": {
+                                "type": "string",
+                                "operation": "isEmpty"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "is-new",
+            "name": "Is New?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+                700,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={\n  \"status\": \"skipped\",\n  \"reason\": \"Duplicate found\",\n  \"existing_uid\": \"{{ $json.uid }}\",\n  \"title\": \"{{ $json.title }}\"\n}",
+                "options": {}
+            },
+            "id": "response-skip",
+            "name": "Response Not New",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                900,
+                500
+            ]
+        },
+        {
+            "parameters": {
+                "values": {
+                    "string": [
+                        {
+                            "name": "system_prompt",
+                            "value": "Analyze this paper. Return JSON with keys: uid, title, url_doi. Input: {{ $('Webhook (Sync)').first().json.body.content }}"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "prep-ai",
+            "name": "Prepare Prompt",
+            "type": "n8n-nodes-base.set",
+            "typeVersion": 2,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"gpt-oss:120b-cloud\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($json.system_prompt) }} }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}",
+                "options": {
+                    "timeout": 300000
+                }
+            },
+            "id": "ollama",
+            "name": "Ollama Analysis",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1100,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "jsCode": "const content = $input.first().json.message?.content || '{}';\nlet result = {};\ntry { result = JSON.parse(content); } catch(e) { result = { title: \"Parse Failed\" }; }\n\n// Fallbacks\nconst inputUrl = $('Webhook (Sync)').first().json.body.url || '';\nif(!result.title) result.title = \"No Title\";\nif(!result.uid) result.uid = \"ERR_\" + new Date().getTime();\nresult.url_doi = inputUrl;\n\nreturn [{json: result}];"
+            },
+            "id": "parse-json",
+            "name": "Parse Result",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "upsert",
+                "schema": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "public"
+                },
+                "table": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "papers"
+                },
+                "uniqueColumn": [
+                    "url_doi"
+                ],
+                "columns": {
+                    "mappingMode": "autoMapInputData",
+                    "value": {},
+                    "matchingColumns": [
+                        "url_doi"
+                    ],
+                    "schema": [
+                        {
+                            "id": "uid",
+                            "displayName": "uid",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        },
+                        {
+                            "id": "title",
+                            "displayName": "title",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        },
+                        {
+                            "id": "url_doi",
+                            "displayName": "url_doi",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "save-db",
+            "name": "Save to DB",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                1500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={\n  \"status\": \"success\",\n  \"uid\": \"{{ $json.uid }}\",\n  \"title\": \"{{ $json.title }}\"\n}",
+                "options": {}
+            },
+            "id": "response-success",
+            "name": "Response Success",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                1700,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook (Sync)": {
+            "main": [
+                [
+                    {
+                        "node": "Check Secret",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Secret": {
+            "main": [
+                [
+                    {
+                        "node": "Check Duplicate",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Duplicate": {
+            "main": [
+                [
+                    {
+                        "node": "Is New?",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is New?": {
+            "main": [
+                [
+                    {
+                        "node": "Prepare Prompt",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Response Not New",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Prepare Prompt": {
+            "main": [
+                [
+                    {
+                        "node": "Ollama Analysis",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Ollama Analysis": {
+            "main": [
+                [
+                    {
+                        "node": "Parse Result",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Parse Result": {
+            "main": [
+                [
+                    {
+                        "node": "Save to DB",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Save to DB": {
+            "main": [
+                [
+                    {
+                        "node": "Response Success",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

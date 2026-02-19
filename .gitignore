@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+.streamlit/
+
+# OS
+.DS_Store
+*.swp

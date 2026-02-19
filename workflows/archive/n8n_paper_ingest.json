@@ -1,0 +1,349 @@
+{
+    "name": "Paper Ingest Pipeline (Deduplicated)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "paper-ingest",
+                "responseMode": "onReceived",
+                "options": {}
+            },
+            "id": "webhook",
+            "name": "Webhook (Async)",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "dataType": "string",
+                "value1": "={{ $json.headers['x-webhook-secret'] }}",
+                "rules": {
+                    "rules": [
+                        {
+                            "value2": "my_super_secret_password_123"
+                        }
+                    ]
+                }
+            },
+            "id": "auth-check",
+            "name": "Check Secret",
+            "type": "n8n-nodes-base.switch",
+            "typeVersion": 1,
+            "position": [
+                300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "SELECT uid, title FROM papers WHERE url_doi = $1 LIMIT 1;",
+                "additionalFields": {
+                    "queryParams": "={{ $json.body.url }}"
+                },
+                "options": {
+                    "alwaysOutputData": true
+                }
+            },
+            "id": "check-dup",
+            "name": "Check Duplicate (DOI)",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            },
+            "continueOnFail": true,
+            "notes": "Checks if URL/DOI already exists to avoid re-processing"
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "is-empty",
+                            "leftValue": "={{ $json.uid }}",
+                            "rightValue": "",
+                            "operator": {
+                                "type": "string",
+                                "operation": "isEmpty"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "is-new",
+            "name": "Is New?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+                700,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "values": {
+                    "string": [
+                        {
+                            "name": "message",
+                            "value": "Skipped: Paper already exists in Database."
+                        },
+                        {
+                            "name": "existing_title",
+                            "value": "={{ $json.title }}"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "skip-log",
+            "name": "Log Item Skipped",
+            "type": "n8n-nodes-base.set",
+            "typeVersion": 2,
+            "position": [
+                900,
+                450
+            ]
+        },
+        {
+            "parameters": {
+                "values": {
+                    "string": [
+                        {
+                            "name": "system_prompt",
+                            "value": "You are a Research Data Scientist. Analyze the paper and extract standardized JSON.\n\n### SCHEMA\n- uid: String (YYYYMMDD_Author)\n- title: String\n- authors: String\n- journal: String\n- study_design: String\n- data_source: String\n- url_doi: String\n- methodology: Object { exposure, statistical_model, time_window }\n- key_findings: Object { primary_result, subgroup_sensitivity }\n- limitations: String\n- relevance_score: Number (1-10)\n\n### INPUT\n{{ $('Webhook (Async)').first().json.body.content }}"
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "prep-ai",
+            "name": "Prepare Prompt",
+            "type": "n8n-nodes-base.set",
+            "typeVersion": 2,
+            "position": [
+                900,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"gpt-oss:120b-cloud\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($json.system_prompt) }} }\n  ],\n  \"stream\": false,\n  \"format\": \"json\"\n}",
+                "options": {
+                    "timeout": 300000
+                }
+            },
+            "id": "ollama",
+            "name": "Ollama Analysis",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1100,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "jsCode": "// Robust JSON Parser (Safe Mode)\nconst content = $input.first().json.message?.content || '{}';\nconst inputUrl = $('Webhook (Async)').first().json.body.url || '';\n\nlet result = {};\ntry {\n  // 1. Try direct parse\n  result = JSON.parse(content);\n} catch(e) {\n  // 2. Try extracting json block\n  const match = content.match(/```json([\\s\\S]*?)```/);\n  if(match) {\n    try { \n      result = JSON.parse(match[1]); \n    } catch(err) {\n      result = { error: 'Markdown Parse Failed' };\n    }\n  } else {\n     result = { error: 'Raw Parse Failed' };\n  }\n}\n\n// 3. Fallbacks (CRITICAL for DB Constraints)\nif (!result.title) result.title = \"Analysis Failed: \" + (result.uid || new Date().toISOString());\nif (!result.uid) result.uid = \"ERR_\" + new Date().getTime();\nif (!result.url_doi) result.url_doi = inputUrl;\n\n// 4. Preserve original URL\nresult.original_url = inputUrl;\n\nreturn [{ json: result }];"
+            },
+            "id": "parse-json",
+            "name": "Parse AI Result",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "upsert",
+                "schema": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "public"
+                },
+                "table": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "papers"
+                },
+                "uniqueColumn": [
+                    "url_doi"
+                ],
+                "columns": {
+                    "mappingMode": "autoMapInputData",
+                    "value": {},
+                    "matchingColumns": [
+                        "url_doi"
+                    ],
+                    "schema": [
+                        {
+                            "id": "uid",
+                            "displayName": "uid",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        },
+                        {
+                            "id": "title",
+                            "displayName": "title",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        },
+                        {
+                            "id": "url_doi",
+                            "displayName": "url_doi",
+                            "required": false,
+                            "defaultMatch": true,
+                            "display": true,
+                            "type": "string",
+                            "readOnly": false,
+                            "removed": false
+                        }
+                    ]
+                },
+                "options": {}
+            },
+            "id": "save-db",
+            "name": "Save to DB",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                1500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Webhook (Async)": {
+            "main": [
+                [
+                    {
+                        "node": "Check Secret",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Secret": {
+            "main": [
+                [
+                    {
+                        "node": "Check Duplicate (DOI)",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Duplicate (DOI)": {
+            "main": [
+                [
+                    {
+                        "node": "Is New?",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is New?": {
+            "main": [
+                [
+                    {
+                        "node": "Prepare Prompt",
+                        "type": "main",
+                        "index": 0
+                    }
+                ],
+                [
+                    {
+                        "node": "Log Item Skipped",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Prepare Prompt": {
+            "main": [
+                [
+                    {
+                        "node": "Ollama Analysis",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Ollama Analysis": {
+            "main": [
+                [
+                    {
+                        "node": "Parse AI Result",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Parse AI Result": {
+            "main": [
+                [
+                    {
+                        "node": "Save to DB",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

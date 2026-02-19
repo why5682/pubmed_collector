@@ -1,0 +1,116 @@
+{
+    "name": "Paper Similarity Search (RAG)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "paper-search",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "webhook-search",
+            "name": "Search Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/embeddings",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={\n  \"model\": \"nomic-embed-text\",\n  \"prompt\": \"{{ $json.body.query }}\"\n}",
+                "options": {}
+            },
+            "id": "search-embedding",
+            "name": "Search Embedding",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                350,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "=SELECT id, title, authors, url_doi, \n       1 - (embedding <=> '{{ JSON.stringify($json.embedding) }}') as similarity\nFROM papers \nORDER BY similarity DESC \nLIMIT 5;",
+                "options": {}
+            },
+            "id": "vector-search",
+            "name": "Vector Search",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                600,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={\n  \"query\": \"{{ $node['Search Webhook'].json.body.query }}\",\n  \"results\": {{ JSON.stringify($json) }}\n}",
+                "options": {}
+            },
+            "id": "search-response",
+            "name": "Search Response",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                850,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Search Webhook": {
+            "main": [
+                [
+                    {
+                        "node": "Search Embedding",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Search Embedding": {
+            "main": [
+                [
+                    {
+                        "node": "Vector Search",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Vector Search": {
+            "main": [
+                [
+                    {
+                        "node": "Search Response",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

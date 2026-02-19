@@ -1,0 +1,64 @@
+/* PubMed to n8n Ingest - Injected Button Styles */
+
+.n8n-ingest-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    vertical-align: middle !important;
+    gap: 8px !important;
+    background-color: #2563eb !important;
+    color: white !important;
+    padding: 8px 16px !important;
+    border-radius: 6px !important;
+    font-weight: 500 !important;
+    font-size: 14px !important;
+    cursor: pointer !important;
+    margin-left: 10px !important;
+    border: none !important;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+    line-height: 1.5 !important;
+    text-decoration: none !important;
+    font-family: system-ui, -apple-system, sans-serif !important;
+}
+
+.n8n-ingest-btn:hover {
+    background-color: #1d4ed8 !important;
+    transform: translateY(-1px) !important;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
+}
+
+.n8n-ingest-btn:active {
+    transform: translateY(0) !important;
+}
+
+.n8n-ingest-btn.loading {
+    background-color: #94a3b8 !important;
+    cursor: not-allowed !important;
+    opacity: 0.8 !important;
+}
+
+.n8n-ingest-btn.success {
+    background-color: #10b981 !important;
+}
+
+.n8n-ingest-btn.error {
+    background-color: #ef4444 !important;
+}
+
+@keyframes n8n-pulse {
+    0% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.6;
+    }
+
+    100% {
+        opacity: 1;
+    }
+}
+
+.n8n-ingest-btn.loading span {
+    animation: n8n-pulse 1.5s infinite !important;
+}

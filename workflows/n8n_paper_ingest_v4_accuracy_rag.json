@@ -1,0 +1,384 @@
+{
+    "name": "Paper Ingest V4.33 (Date Fix Edition)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "paper-ingest-v4",
+                "responseMode": "lastNode",
+                "options": {}
+            },
+            "id": "node-webhook",
+            "name": "Webhook (Sync)",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "dataType": "string",
+                "value1": "={{ $json.headers['x-webhook-secret'] }}",
+                "rules": {
+                    "rules": [
+                        {
+                            "value2": "my_super_secret_password_123"
+                        }
+                    ]
+                }
+            },
+            "id": "node-auth",
+            "name": "Check Secret",
+            "type": "n8n-nodes-base.switch",
+            "typeVersion": 1,
+            "position": [
+                300,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "executeQuery",
+                "query": "=SELECT count(*) as count FROM papers WHERE uid = '{{ $json.body.pmid || $json.body.uid }}' OR url_doi = '{{ $json.body.url.replace(/'/g, \"''\") }}';",
+                "options": {
+                    "alwaysOutputData": true
+                }
+            },
+            "id": "node-dup",
+            "name": "Check Duplicate",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                500,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "conditions": {
+                    "options": {
+                        "caseSensitive": true,
+                        "leftValue": "",
+                        "typeValidation": "strict"
+                    },
+                    "conditions": [
+                        {
+                            "id": "count-is-zero",
+                            "leftValue": "={{ parseInt($json.count) }}",
+                            "rightValue": 0,
+                            "operator": {
+                                "type": "number",
+                                "operation": "equals"
+                            }
+                        }
+                    ],
+                    "combinator": "and"
+                },
+                "options": {}
+            },
+            "id": "node-is-new",
+            "name": "Is New?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+                700,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: Extract FACTS. Return ONLY JSON: {\\\"study_design\\\":\\\"...\\\", \\\"data_source\\\":\\\"...\\\", \\\"dataset_details\\\":\\\"...\\\", \\\"statistical_model\\\":\\\"...\\\", \\\"time_window\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $('Webhook (Sync)').first().json.body.content }\n  ],\n  stream: false,\n  format: \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-fact",
+            "name": "Fact Extractor",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                950,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: ANALYSIS. Return ONLY JSON: {\\\"pico_question\\\":\\\"...\\\", \\\"motivation\\\":\\\"...\\\", \\\"target_task\\\":\\\"...\\\", \\\"methodology_exposure\\\":\\\"...\\\", \\\"primary_result\\\":\\\"...\\\", \\\"subgroup_sensitivity\\\":\\\"...\\\"}\" },\n    { role: \"user\", content: $('Webhook (Sync)').first().json.body.content }\n  ],\n  stream: false,\n  format: \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-analysis-ai",
+            "name": "Deep Analyst",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1150,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://ollama.com/api/chat",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  model: \"gpt-oss:120b-cloud\",\n  messages: [\n    { role: \"system\", content: \"Task: CRITIQUE. Return ONLY JSON: {\\\"limitations\\\":\\\"...\\\", \\\"unmeasured_confounders\\\":\\\"...\\\", \\\"future_work\\\":\\\"...\\\", \\\"insight\\\":\\\"...\\\", \\\"tags\\\":[], \\\"raw_summary\\\":\\\"...\\\", \\\"relevance_score\\\": 5}\" },\n    { role: \"user\", content: $('Webhook (Sync)').first().json.body.content }\n  ],\n  stream: false,\n  format: \"json\"\n}) }}",
+                "options": {
+                    "timeout": 600000
+                }
+            },
+            "id": "node-critique",
+            "name": "Critical Reviewer",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1350,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "ollama-cloud-api",
+                    "name": "Ollama Cloud API Key"
+                }
+            },
+            "onError": "continueErrorOutput"
+        },
+        {
+            "parameters": {
+                "jsCode": "function parseDate(dateStr) {\n  if (!dateStr) return null;\n  \n  const months = {\n    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',\n    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'\n  };\n\n  try {\n    // YYYY Mon DD 형식 처리 (예: 2025 Oct 15)\n    const matchFull = dateStr.match(/(\\d{4})\\s+([a-zA-Z]{3})\\s+(\\d{1,2})/);\n    if (matchFull) {\n      const m = months[matchFull[2].toLowerCase()] || '01';\n      const d = matchFull[3].padStart(2, '0');\n      return `${matchFull[1]}-${m}-${d}`;\n    }\n\n    // YYYY Mon 형식 처리 (예: 2025 Oct)\n    const matchMonth = dateStr.match(/(\\d{4})\\s+([a-zA-Z]{3})/);\n    if (matchMonth) {\n      const m = months[matchMonth[2].toLowerCase()] || '01';\n      return `${matchMonth[1]}-${m}-01`;\n    }\n\n    // YYYY 형식 처리\n    const matchYear = dateStr.match(/(\\d{4})/);\n    if (matchYear) {\n      return `${matchYear[1]}-01-01`;\n    }\n\n    // 이미 ISO인 경우\n    const isoCheck = new Date(dateStr);\n    if (!isNaN(isoCheck.getTime())) {\n      return isoCheck.toISOString().split('T')[0];\n    }\n  } catch (e) {\n    return null;\n  }\n  return null;\n}\n\nfunction tryParse(content) {\n  if (!content) return {};\n  try {\n    return JSON.parse(content);\n  } catch (e) {\n    const jsonRegex = /\\{[\\s\\S]*\\}/;\n    const match = content.match(jsonRegex);\n    if (match) {\n      try { return JSON.parse(match[0]); }\n      catch (e2) { return {}; }\n    }\n    return {};\n  }\n}\n\nconst factNode = $(\"Fact Extractor\").first().json;\nconst analysisNode = $(\"Deep Analyst\").first().json;\nconst critiqueNode = $(\"Critical Reviewer\").first().json;\n\nconst facts = tryParse(factNode.message?.content || factNode.error?.message);\nconst analysis = tryParse(analysisNode.message?.content || analysisNode.error?.message);\nconst critique = tryParse(critiqueNode.message?.content || critiqueNode.error?.message);\nconst meta = $(\"Webhook (Sync)\").first().json.body;\n\n// 메타데이터 정제\nconst rawAuthors = meta.authors || facts.authors || \"Unknown\";\nconst authorList = String(rawAuthors).split(/[;,]\\s*/).map(a => a.trim()).filter(a => a.length > 0);\nconst uniqueAuthors = [...new Set(authorList)];\n\n// 날짜 정제 (Postgres DATE 형식 준수)\nconst pubDate = parseDate(meta.publication_date || facts.publication_date);\n\nreturn {\n  json: {\n    uid: meta.pmid || meta.uid,\n    url_doi: meta.url || meta.doi,\n    title: meta.title || \"Untitled\",\n    authors: uniqueAuthors,\n    journal: meta.journal || facts.journal || \"PubMed\",\n    publication_date: pubDate,\n    study_design: facts.study_design || \"\",\n    data_source: facts.data_source || \"\",\n    dataset_details: facts.dataset_details || \"\",\n    statistical_model: facts.statistical_model || \"\",\n    time_window: facts.time_window || \"\",\n    pico_question: analysis.pico_question || \"\",\n    motivation: analysis.motivation || \"\",\n    target_task: analysis.target_task || \"\",\n    methodology_exposure: analysis.methodology_exposure || \"\",\n    primary_result: analysis.primary_result || \"\",\n    subgroup_sensitivity: analysis.subgroup_sensitivity || \"\",\n    limitations: critique.limitations || \"\",\n    unmeasured_confounders: critique.unmeasured_confounders || \"\",\n    future_work: critique.future_work || \"\",\n    insight: critique.insight || \"\",\n    quick_memo: \"\", \n    tags: critique.tags || [],\n    analysis: { facts, analysis, critique }, \n    relevance_score: parseInt(critique.relevance_score) || 5,\n    raw_summary: critique.raw_summary || \"\",\n    updated_at: new Date().toISOString()\n  }\n};"
+            },
+            "id": "node-mapper",
+            "name": "Final Aggregator",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1600,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://router.huggingface.co/hf-inference/models/BAAI/bge-base-en-v1.5",
+                "authentication": "predefinedCredentialType",
+                "nodeCredentialType": "httpHeaderAuth",
+                "sendHeaders": true,
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ JSON.stringify({\n  inputs: $json.title + \" \" + $json.raw_summary\n}) }}",
+                "options": {
+                    "timeout": 60000
+                }
+            },
+            "id": "node-embed",
+            "name": "Generate Embedding (HF)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1850,
+                300
+            ],
+            "credentials": {
+                "httpHeaderAuth": {
+                    "id": "hf-api-token",
+                    "name": "Hugging Face Token"
+                }
+            },
+            "onError": "continueOnFail"
+        },
+        {
+            "parameters": {
+                "jsCode": "const originalData = $(\"Final Aggregator\").first().json;\nconst rawEmbedding = $(\"Generate Embedding (HF)\").all().map(item => {\n  return typeof item.json === 'number' ? item.json : (item.json.data || item.json);\n});\nconst flatEmbedding = rawEmbedding.flat();\n\nreturn {\n  json: {\n    ...originalData,\n    embedding: flatEmbedding\n  }\n};"
+            },
+            "id": "node-merge-fix",
+            "name": "Data Re-Aggregator",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                2100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "operation": "upsert",
+                "schema": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "public"
+                },
+                "table": {
+                    "__rl": true,
+                    "mode": "list",
+                    "value": "papers"
+                },
+                "uniqueColumn": [
+                    "url_doi"
+                ],
+                "columns": {
+                    "mappingMode": "autoMapInputData",
+                    "value": {},
+                    "matchingColumns": [
+                        "url_doi"
+                    ]
+                }
+            },
+            "id": "node-save",
+            "name": "Save to DB",
+            "type": "n8n-nodes-base.postgres",
+            "typeVersion": 2.3,
+            "position": [
+                2350,
+                300
+            ],
+            "credentials": {
+                "postgres": {
+                    "id": "POSTGRES_CREDENTIAL_ID",
+                    "name": "Postgres Account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "Webhook (Sync)": {
+            "main": [
+                [
+                    {
+                        "node": "Check Secret",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Secret": {
+            "main": [
+                [
+                    {
+                        "node": "Check Duplicate",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Check Duplicate": {
+            "main": [
+                [
+                    {
+                        "node": "Is New?",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Is New?": {
+            "main": [
+                [
+                    {
+                        "node": "Fact Extractor",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Fact Extractor": {
+            "main": [
+                [
+                    {
+                        "node": "Deep Analyst",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Deep Analyst": {
+            "main": [
+                [
+                    {
+                        "node": "Critical Reviewer",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Critical Reviewer": {
+            "main": [
+                [
+                    {
+                        "node": "Final Aggregator",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Final Aggregator": {
+            "main": [
+                [
+                    {
+                        "node": "Generate Embedding (HF)",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Generate Embedding (HF)": {
+            "main": [
+                [
+                    {
+                        "node": "Data Re-Aggregator",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Data Re-Aggregator": {
+            "main": [
+                [
+                    {
+                        "node": "Save to DB",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}
